@@ -24,6 +24,7 @@ from app.schemas.member import (
     RecruiterCreateRequest,
     RecruiterGetRequest,
     RecruiterLoginRequest,
+    RecruiterUpdateRequest,
 )
 
 router = APIRouter()
@@ -405,3 +406,59 @@ def login_recruiter(payload: RecruiterLoginRequest, db: Session = Depends(get_db
             'role': 'recruiter',
         }
     )
+
+
+@router.post('/recruiters/update')
+def update_recruiter(
+    payload: RecruiterUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    if current_user.get('role') != 'recruiter' or int(current_user.get('user_id')) != payload.recruiter_id:
+        raise HTTPException(status_code=401, detail='Invalid or expired authentication token')
+
+    recruiter = db.query(Recruiter).join(Company).filter(Recruiter.recruiter_id == payload.recruiter_id).first()
+    if not recruiter:
+        raise HTTPException(status_code=404, detail='Recruiter not found')
+
+    updated_fields: list[str] = []
+    for field in ['first_name', 'last_name', 'phone']:
+        value = getattr(payload, field)
+        if value is not None:
+            setattr(recruiter, field, value)
+            updated_fields.append(field)
+
+    if payload.email is not None:
+        recruiter.email = str(payload.email)
+        updated_fields.append('email')
+
+    if payload.company_name is not None:
+        recruiter.company.name = payload.company_name
+        updated_fields.append('company_name')
+    if payload.company_industry is not None:
+        recruiter.company.industry = payload.company_industry
+        updated_fields.append('company_industry')
+    if payload.company_size is not None:
+        recruiter.company.size = payload.company_size
+        updated_fields.append('company_size')
+
+    if not updated_fields:
+        raise HTTPException(status_code=400, detail='No valid fields provided for update')
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail='A recruiter with this email already exists') from exc
+
+    db.refresh(recruiter)
+    return success_response({
+        'recruiter_id': recruiter.recruiter_id,
+        'updated_fields': updated_fields,
+        'first_name': recruiter.first_name,
+        'last_name': recruiter.last_name,
+        'email': recruiter.email,
+        'company_name': recruiter.company.name,
+        'company_industry': recruiter.company.industry,
+        'company_size': recruiter.company.size,
+    })

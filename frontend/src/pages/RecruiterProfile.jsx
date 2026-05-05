@@ -1,9 +1,11 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { FaBuilding, FaUsers, FaUserCog, FaEnvelope, FaPhone, FaPencilAlt, FaTimes, FaCamera } from 'react-icons/fa';
 import { useMockData, recruiterProfilePhotoKey, notifyProfilePhotoUpdated } from '../context/MockDataContext';
+import { makeApi } from '../api';
 
 const RecruiterProfile = () => {
-  const { userProfile } = useMockData();
+  const { userProfile, updateUserProfile, authToken } = useMockData();
+  const api = useMemo(() => makeApi({ getAuthToken: () => authToken }), [authToken]);
   const [profile, setProfile] = useState({
     name: '',
     email: '',
@@ -82,9 +84,9 @@ const RecruiterProfile = () => {
     }));
   }, [userProfile]);
 
-  const recruiterDisplayName = userProfile?.displayName?.trim() || profile.name;
+  const recruiterDisplayName = profile.name || userProfile?.displayName?.trim() || '';
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const next = { ...editForm };
     const email = next.email || userProfile?.email;
     if (email) {
@@ -95,6 +97,33 @@ const RecruiterProfile = () => {
         /* ignore */
       }
     }
+
+    if (authToken && userProfile?.recruiter_id != null) {
+      try {
+        const nameParts = (next.name || '').trim().split(/\s+/);
+        await api.recruiters.update({
+          recruiter_id: Number(userProfile.recruiter_id),
+          first_name: nameParts[0] || undefined,
+          last_name: nameParts.slice(1).join(' ') || undefined,
+          phone: next.phone || undefined,
+          company_name: next.companyName || undefined,
+          company_industry: next.companyIndustry || undefined,
+          company_size: next.companySize || undefined,
+        });
+        updateUserProfile({
+          displayName: next.name || userProfile.displayName,
+          phone: next.phone,
+          company_name: next.companyName,
+          company_industry: next.companyIndustry,
+          company_size: next.companySize,
+          first_name: nameParts[0] || undefined,
+          last_name: nameParts.slice(1).join(' ') || undefined,
+        });
+      } catch (e) {
+        window.alert(e?.message || 'Could not save profile to the server. Changes kept locally.');
+      }
+    }
+
     setProfile(next);
     notifyProfilePhotoUpdated();
     setIsEditing(false);

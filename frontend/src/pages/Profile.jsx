@@ -202,6 +202,8 @@ const Profile = () => {
       location_city: next.location.split(',')[0]?.trim(),
       first_name: next.firstName,
       last_name: next.lastName,
+      experience: next.experience,
+      education: next.education,
     });
     notifyProfilePhotoUpdated();
     setIsEditing(false);
@@ -331,8 +333,10 @@ const Profile = () => {
             id: e.id ?? `edu-${idx}`,
             school: e.school || '',
             degree: e.degree || '',
+            field: e.field || '',
+            start_year: e.start_year ?? '',
+            end_year: e.end_year ?? '',
             year: [e.start_year, e.end_year].filter((x) => x != null && x !== '').join(' – ') || '',
-            field: e.field,
           }))
         : p.education;
       return {
@@ -877,7 +881,119 @@ const Profile = () => {
                   Skills List (Comma separated)
                   <input type="text" value={editForm.skills} onChange={e => setEditForm({...editForm, skills: e.target.value})} style={{ padding: '8px', border: '1px solid #000000e6', borderRadius: '4px', fontSize: '14px' }} />
                </label>
-               
+
+               {/* Experience */}
+               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                   <span style={{ fontSize: '14px', fontWeight: '600', color: '#000000e6' }}>Experience</span>
+                   <button
+                     onClick={() => setEditForm(f => ({ ...f, experience: [...(f.experience || []), { id: Date.now(), title: '', company: '', start_date: '', end_date: '', description: '' }] }))}
+                     style={{ background: 'none', border: '1px solid #0A66C2', color: '#0A66C2', borderRadius: '16px', padding: '4px 14px', cursor: 'pointer', fontSize: '13px', fontWeight: '600' }}
+                   >+ Add</button>
+                 </div>
+                 {(editForm.experience || []).map((exp, idx) => (
+                   <div key={exp.id} style={{ border: '1px solid #e0e0df', borderRadius: '8px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                     <div style={{ display: 'flex', gap: '8px' }}>
+                       <input
+                         placeholder="Title"
+                         value={exp.title}
+                         onChange={e => { const next = [...editForm.experience]; next[idx] = { ...exp, title: e.target.value }; setEditForm(f => ({ ...f, experience: next })); }}
+                         style={{ flex: 1, padding: '6px 8px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '13px' }}
+                       />
+                       <input
+                         placeholder="Company"
+                         value={exp.company}
+                         onChange={e => { const next = [...editForm.experience]; next[idx] = { ...exp, company: e.target.value }; setEditForm(f => ({ ...f, experience: next })); }}
+                         style={{ flex: 1, padding: '6px 8px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '13px' }}
+                       />
+                     </div>
+                     <div style={{ display: 'flex', gap: '8px' }}>
+                       <input
+                         placeholder="Start date (e.g. 2022-01)"
+                         value={exp.start_date || ''}
+                         onChange={e => { const next = [...editForm.experience]; next[idx] = { ...exp, start_date: e.target.value }; setEditForm(f => ({ ...f, experience: next })); }}
+                         style={{ flex: 1, padding: '6px 8px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '13px' }}
+                       />
+                       <input
+                         placeholder="End date (blank = Present)"
+                         value={exp.end_date || ''}
+                         onChange={e => { const next = [...editForm.experience]; next[idx] = { ...exp, end_date: e.target.value }; setEditForm(f => ({ ...f, experience: next })); }}
+                         style={{ flex: 1, padding: '6px 8px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '13px' }}
+                       />
+                     </div>
+                     <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
+                       <textarea
+                         placeholder="Description (optional)"
+                         value={exp.description || ''}
+                         onChange={e => { const next = [...editForm.experience]; next[idx] = { ...exp, description: e.target.value }; setEditForm(f => ({ ...f, experience: next })); }}
+                         style={{ flex: 1, padding: '6px 8px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '13px', minHeight: '56px', fontFamily: 'inherit', resize: 'vertical' }}
+                       />
+                       <button
+                         onClick={() => setEditForm(f => ({ ...f, experience: f.experience.filter((_, i) => i !== idx) }))}
+                         style={{ background: 'none', border: 'none', color: '#cc0000', cursor: 'pointer', padding: '4px', flexShrink: 0 }}
+                         title="Remove"
+                       ><FaTimes /></button>
+                     </div>
+                   </div>
+                 ))}
+               </div>
+
+               {/* Education */}
+               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                   <span style={{ fontSize: '14px', fontWeight: '600', color: '#000000e6' }}>Education</span>
+                   <button
+                     onClick={() => setEditForm(f => ({ ...f, education: [...(f.education || []), { id: Date.now(), school: '', degree: '', field: '', start_year: '', end_year: '' }] }))}
+                     style={{ background: 'none', border: '1px solid #0A66C2', color: '#0A66C2', borderRadius: '16px', padding: '4px 14px', cursor: 'pointer', fontSize: '13px', fontWeight: '600' }}
+                   >+ Add</button>
+                 </div>
+                 {(editForm.education || []).map((edu, idx) => (
+                   <div key={edu.id} style={{ border: '1px solid #e0e0df', borderRadius: '8px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                     <div style={{ display: 'flex', gap: '8px' }}>
+                       <input
+                         placeholder="School"
+                         value={edu.school}
+                         onChange={e => { const next = [...editForm.education]; next[idx] = { ...edu, school: e.target.value }; setEditForm(f => ({ ...f, education: next })); }}
+                         style={{ flex: 1, padding: '6px 8px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '13px' }}
+                       />
+                       <input
+                         placeholder="Degree"
+                         value={edu.degree}
+                         onChange={e => { const next = [...editForm.education]; next[idx] = { ...edu, degree: e.target.value }; setEditForm(f => ({ ...f, education: next })); }}
+                         style={{ flex: 1, padding: '6px 8px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '13px' }}
+                       />
+                     </div>
+                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                       <input
+                         placeholder="Field of study"
+                         value={edu.field || ''}
+                         onChange={e => { const next = [...editForm.education]; next[idx] = { ...edu, field: e.target.value }; setEditForm(f => ({ ...f, education: next })); }}
+                         style={{ flex: 1, padding: '6px 8px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '13px' }}
+                       />
+                       <input
+                         placeholder="Start year"
+                         type="number"
+                         value={edu.start_year || ''}
+                         onChange={e => { const next = [...editForm.education]; next[idx] = { ...edu, start_year: e.target.value }; setEditForm(f => ({ ...f, education: next })); }}
+                         style={{ width: '110px', padding: '6px 8px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '13px' }}
+                       />
+                       <input
+                         placeholder="End year"
+                         type="number"
+                         value={edu.end_year || ''}
+                         onChange={e => { const next = [...editForm.education]; next[idx] = { ...edu, end_year: e.target.value }; setEditForm(f => ({ ...f, education: next })); }}
+                         style={{ width: '110px', padding: '6px 8px', border: '1px solid #ccc', borderRadius: '4px', fontSize: '13px' }}
+                       />
+                       <button
+                         onClick={() => setEditForm(f => ({ ...f, education: f.education.filter((_, i) => i !== idx) }))}
+                         style={{ background: 'none', border: 'none', color: '#cc0000', cursor: 'pointer', padding: '4px', flexShrink: 0 }}
+                         title="Remove"
+                       ><FaTimes /></button>
+                     </div>
+                   </div>
+                 ))}
+               </div>
+
                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '8px' }}>
                   <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '14px', color: '#666' }}>
                     Profile photo (upload)

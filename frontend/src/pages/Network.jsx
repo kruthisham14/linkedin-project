@@ -14,7 +14,12 @@ const Network = () => {
 
   const connected = useMemo(() => connections.filter((c) => c.status === 'connected'), [connections]);
   const pendingOutbound = useMemo(() => connections.filter((c) => c.status === 'pending'), [connections]);
-  const suggestions = useMemo(() => connections.filter((c) => c.status === 'none'), [connections]);
+  // Show both 'none' (not-yet-requested) and 'pending' (sent) suggestions so
+  // cards stay visible after Connect is clicked — button just changes to "Pending".
+  const suggestions = useMemo(
+    () => connections.filter((c) => c.status === 'none' || c.status === 'pending'),
+    [connections],
+  );
 
   const cardBtn = {
     Connect: {

@@ -21,6 +21,9 @@ const consumer = getKafka().consumer({
   sessionTimeout:       30000,
   heartbeatInterval:    3000,
   maxBytesPerPartition: 1048576,
+  // Caps each Fetch long-poll to 5 s so idle partitions never approach the
+  // 60 s requestTimeout on the Kafka client (fixes KafkaJSNumberOfRetriesExceeded).
+  maxWaitTimeInMs:      5000,
 });
 
 // ── Offset commit helper ──────────────────────────────────────────────────────

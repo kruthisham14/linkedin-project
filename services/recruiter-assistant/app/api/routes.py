@@ -1,7 +1,8 @@
-# REST endpoints (/agent/request, /agent/status)
+# REST endpoints (/agent/request, /agent/status, /agent/career-coach)
 
 import logging
 import uuid
+from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -12,6 +13,7 @@ from app.kafka.producer import publish_event
 from fastapi import Query
 
 from app.metrics import approval_rate_summary, match_quality_summary
+from app.skill_services.career_coach_service import run_career_coach
 
 logger = logging.getLogger(__name__)
 
@@ -156,3 +158,104 @@ async def get_match_quality(
     sample_limit: int = Query(default=20, ge=0, le=200),
 ) -> dict:
     return await match_quality_summary(window_days=window_days, sample_limit=sample_limit)
+
+
+# ---------------------------------------------------------------------------
+# Career Coach  –  synchronous LLM call, no Kafka workflow
+# ---------------------------------------------------------------------------
+
+class CareerCoachMember(BaseModel):
+    headline: Optional[str] = ""
+    about: Optional[str] = ""
+    skills: Optional[str] = ""
+    resume_text: Optional[str] = ""
+
+
+class CareerCoachRequest(BaseModel):
+    job: dict
+    member: CareerCoachMember
+
+
+# ---------------------------------------------------------------------------
+# Copilot Chat  –  general-purpose conversational LLM endpoint
+# ---------------------------------------------------------------------------
+
+class ChatMessage(BaseModel):
+    role: str          # "user" | "agent"
+    text: str
+
+
+class CopilotChatRequest(BaseModel):
+    prompt: str
+    history: list[ChatMessage] = []
+    context: Optional[dict] = None   # optional recruiter/job context
+
+
+COPILOT_SYSTEM_PROMPT = (
+    "You are a LinkedIn Copilot AI assistant embedded in a recruiter/member portal. "
+    "You help with: drafting personalised outreach messages, summarising candidate profiles, "
+    "writing job descriptions, improving LinkedIn headlines and bullets, suggesting interview "
+    "questions, and answering career/recruiting questions. "
+    "Be concise, professional, and actionable. "
+    "When asked to draft text, output it directly — no meta-commentary."
+)
+
+
+@router.post("/chat")
+async def copilot_chat(body: CopilotChatRequest) -> dict:
+    """
+    General-purpose conversational copilot.
+    Accepts prompt + optional message history and returns a reply.
+    """
+    from app.skill_services.career_coach_service import _llm_client  # reuse same client helper
+
+    client, model = _llm_client()
+
+    messages = [{"role": "system", "content": COPILOT_SYSTEM_PROMPT}]
+
+    # Inject optional context (e.g. job title, recruiter name)
+    if body.context:
+        ctx_lines = "\n".join(f"{k}: {v}" for k, v in body.context.items() if v)
+        if ctx_lines:
+            messages.append({
+                "role": "system",
+                "content": f"Current context:\n{ctx_lines}",
+            })
+
+    # Replay conversation history so the LLM has memory
+    for msg in body.history[-10:]:   # cap at last 10 turns
+        role = "assistant" if msg.role == "agent" else "user"
+        messages.append({"role": role, "content": msg.text})
+
+    messages.append({"role": "user", "content": body.prompt})
+
+    try:
+        resp = await client.chat.completions.create(
+            model=model,
+            messages=messages,
+            temperature=0.6,
+            max_tokens=600,
+        )
+        reply = (resp.choices[0].message.content or "").strip()
+        return {"reply": reply}
+    except Exception as exc:
+        logger.error("Copilot chat error: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/career-coach")
+async def career_coach(body: CareerCoachRequest) -> dict:
+    """
+    Synchronous career-coaching endpoint for the member Profile page.
+    Calls the configured LLM directly (no Kafka) and returns headline,
+    bullet, and About suggestions tailored to the target job.
+    """
+    try:
+        result = await run_career_coach(
+            job=body.job,
+            member=body.member.model_dump(),
+        )
+        return {"status": "success", "data": result}
+    except Exception as exc:
+        logger.error("Career coach endpoint error: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc

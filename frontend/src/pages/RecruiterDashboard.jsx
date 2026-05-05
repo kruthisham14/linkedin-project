@@ -1,18 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, LineChart, Line } from 'recharts';
 import { useMockData } from '../context/MockDataContext';
+import RecruiterCoachPanel from '../components/RecruiterCoachPanel';
 
 const RecruiterDashboard = () => {
-  const { getRecruiterAnalytics } = useMockData();
+  const { getRecruiterAnalytics, userProfile, authToken, jobs } = useMockData();
   const [window, setWindow] = useState('month');
-  const [selectedJobId, setSelectedJobId] = useState('all');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    getRecruiterAnalytics({ window, job_id: selectedJobId === 'all' ? undefined : selectedJobId })
+    getRecruiterAnalytics({ window })
       .then((res) => {
         if (!cancelled) setData(res);
       })
@@ -22,20 +22,13 @@ const RecruiterDashboard = () => {
     return () => {
       cancelled = true;
     };
-  }, [getRecruiterAnalytics, window, selectedJobId]);
+  }, [getRecruiterAnalytics, window]);
 
   const topJobsData = data?.topJobsByApplicationsMonth || [];
   const cityData = data?.cityWiseApplicationsMonth || [];
   const lowTraction = data?.lowTractionJobs || [];
   const clicksPerJob = data?.clicksPerJob || [];
   const savedSeries = data?.savedJobsSeries || [];
-
-  const jobOptions = useMemo(() => {
-    const fromTop = topJobsData.map((j) => ({ id: j.job_id || j.id || j.title, label: j.title }));
-    const unique = new Map();
-    for (const opt of fromTop) unique.set(String(opt.id), opt);
-    return [{ id: 'all', label: 'All jobs' }, ...Array.from(unique.values())];
-  }, [topJobsData]);
 
   return (
     <div style={{ gridColumn: 'span 3', display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -47,11 +40,6 @@ const RecruiterDashboard = () => {
            <select value={window} onChange={(e) => setWindow(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #e0e0df' }}>
              <option value="month">This month</option>
              <option value="week">This week</option>
-           </select>
-           <select value={selectedJobId} onChange={(e) => setSelectedJobId(e.target.value)} style={{ padding: '8px 10px', borderRadius: '8px', border: '1px solid #e0e0df', minWidth: '220px' }}>
-             {jobOptions.map((o) => (
-               <option key={String(o.id)} value={String(o.id)}>{o.label}</option>
-             ))}
            </select>
            {loading && <span style={{ color: '#666', fontSize: '13px', alignSelf: 'center' }}>Loading…</span>}
          </div>
@@ -77,7 +65,7 @@ const RecruiterDashboard = () => {
 
         {/* City Wise Pie Chart */}
         <div className="card" style={{ padding: '24px', height: '350px', display: 'flex', flexDirection: 'column' }}>
-          <h2 style={{ fontSize: '16px', fontWeight: '600', marginBottom: '16px', textAlign: 'center' }}>City-wise applications (selected job)</h2>
+          <h2 style={{ fontSize: '16px', fontWeight: '600', marginBottom: '16px', textAlign: 'center' }}>City-wise applications (all jobs)</h2>
           <div style={{ flex: 1, width: '100%', minHeight: 0 }}>
              <ResponsiveContainer width="100%" height="100%">
                <PieChart>
@@ -134,6 +122,8 @@ const RecruiterDashboard = () => {
           </div>
         </div>
       </div>
+
+      <RecruiterCoachPanel authToken={authToken} userProfile={userProfile} jobs={jobs} />
     </div>
   );
 };

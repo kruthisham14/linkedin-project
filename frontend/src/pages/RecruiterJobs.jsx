@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useMockData } from '../context/MockDataContext';
 import { makeApi } from '../api';
 import {
@@ -6,7 +6,12 @@ import {
   generateApplicantsForJob,
   generateCandidateMatches,
 } from '../data/mockApplicants';
-import { mapAgentResultToCopilotCandidates, pollRecruiterResult } from '../utils/recruiterAssistant';
+import {
+  mapAgentResultToCopilotCandidates,
+  pollRecruiterResult,
+  connectAgentWebSocket,
+  TERMINAL_STATUSES,
+} from '../utils/recruiterAssistant';
 import { FaTrash, FaEdit, FaSearch, FaRobot, FaSpinner, FaPaperPlane, FaTimes, FaUser, FaChevronDown, FaChevronUp, FaCopy, FaEnvelope, FaListUl } from 'react-icons/fa';
 
 const RECRUITER_ASSISTANT_OFFLINE = import.meta.env.VITE_RECRUITER_ASSISTANT_OFFLINE === 'true';
@@ -110,6 +115,8 @@ const RecruiterJobs = () => {
   const [copilotError, setCopilotError] = useState('');
   const [agentTrace, setAgentTrace] = useState([]);
   const [traceExpanded, setTraceExpanded] = useState(false);
+  // Holds a cleanup fn returned by connectAgentWebSocket; called on reset / unmount.
+  const wsCloseRef = useRef(null);
 
   const applicantsForModal = useMemo(() => {
     if (!applicantsModalJob) return [];
@@ -256,15 +263,54 @@ const RecruiterJobs = () => {
       }
       setCopilotLog((prev) => [...prev, `Task queued (${String(traceId).slice(0, 8)}…). Scoring resumes…`]);
 
+      // ── WebSocket: live step progress ─────────────────────────────────────
+      // Open a WebSocket so the server can push step updates in real-time.
+      // The server emits the full trace dict on each step via push_update().
+      // Polling below still drives completion detection — WS is additive UX.
+      let wsConnected = false;
+      wsCloseRef.current?.(); // close any previous connection
+      wsCloseRef.current = connectAgentWebSocket(traceId, {
+        onMessage: (data) => {
+          // Live step updates from the server
+          if (Array.isArray(data?.steps) && data.steps.length > 0) {
+            setAgentTrace(data.steps);
+          }
+          wsConnected = true;
+        },
+        onError: () => {
+          // WebSocket failed — polling below continues to function as before
+          setCopilotLog((prev) =>
+            prev.some((l) => l.includes('WebSocket'))
+              ? prev
+              : [...prev, 'Live updates via WebSocket unavailable — using polling.'],
+          );
+        },
+      });
+
+      // ── Poll for completion (also the final-result source) ────────────────
+      // Reduce poll interval to 1 s when WS is active (just a completion check).
+      const pollInterval = wsConnected ? 1000 : 2000;
       const result = await pollRecruiterResult(
         (id) => recruiterApi.recruiterAssistant.result(id),
         traceId,
         {
           maxWaitMs: 300000,
-          intervalMs: 2000,
-          onProgress: (steps) => setAgentTrace(steps),
+          intervalMs: pollInterval,
+          onProgress: (steps, status) => {
+            // Only update trace from polling when WS hasn't fired (no duplicate flicker).
+            if (!wsConnected && Array.isArray(steps)) setAgentTrace(steps);
+            // Reduce poll interval once WS proves connected
+            if (status && TERMINAL_STATUSES.has(status)) {
+              wsCloseRef.current?.();
+              wsCloseRef.current = null;
+            }
+          },
         },
       );
+
+      // Close WS now that polling returned the final result
+      wsCloseRef.current?.();
+      wsCloseRef.current = null;
 
       if (Array.isArray(result?.steps)) setAgentTrace(result.steps);
       const byId = new Map(pool.map((a) => [String(a.id), a]));
@@ -297,6 +343,9 @@ const RecruiterJobs = () => {
   };
 
   const resetCopilot = () => {
+    // Close any live WebSocket before resetting state
+    wsCloseRef.current?.();
+    wsCloseRef.current = null;
     setCopilotState('idle');
     setCopilotLog([]);
     setAgentTrace([]);

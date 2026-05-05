@@ -49,6 +49,7 @@ export function makeApi({ getAuthToken } = {}) {
     recruiters: {
       create: async (payload) => unwrapSuccessEnvelope(await api.post('/recruiters/create', payload)),
       get: async (payload) => unwrapSuccessEnvelope(await api.post('/recruiters/get', payload)),
+      update: async (payload) => unwrapSuccessEnvelope(await api.post('/recruiters/update', payload)),
     },
     jobs: {
       create: async (payload) => unwrapSuccessEnvelope(await api.post('/jobs/create', payload)),
@@ -88,13 +89,16 @@ export function makeApi({ getAuthToken } = {}) {
       geo: async (payload) => unwrapSuccessEnvelope(await api.post('/analytics/geo', payload)),
       memberDashboard: async (payload) =>
         unwrapSuccessEnvelope(await api.post('/analytics/member/dashboard', payload)),
+      recruiterDashboard: async (payload) =>
+        unwrapSuccessEnvelope(await api.post('/analytics/recruiter/dashboard', payload)),
     },
     ai: {
-      // FastAPI agent service should expose these.
       request: (payload) => api.post('/ai/request', payload),
       status: (payload) => api.post('/ai/status', payload),
       candidateMatch: (payload) => api.post('/ai/candidate-match', payload),
       careerCoach: (payload) => api.post('/ai/career-coach', payload),
+      // General-purpose conversational copilot (POST /agent/chat via nginx rewrite)
+      chat: (payload) => api.post('/ai/chat', payload),
     },
     /** Recruiter Assistant (`services/recruiter-assistant`) — proxied at `/api/agent` when using the API gateway. */
     recruiterAssistant: {

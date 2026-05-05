@@ -475,7 +475,7 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_BASE_URL: /api
-        VITE_DEMO_SEED: "false"
+        VITE_DEMO_SEED: "true"
     container_name: client
     restart: unless-stopped
     depends_on:

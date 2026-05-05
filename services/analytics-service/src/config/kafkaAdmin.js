@@ -8,6 +8,8 @@ const TOPICS = [
   'application.statusChanged',
   'message.sent',
   'connection.requested',
+  'connection.accepted',
+  'connection.rejected',
   'ai.requests',
   'ai.results',
   'profile.viewed',
@@ -18,7 +20,9 @@ function getKafka() {
     clientId: process.env.KAFKA_CLIENT_ID || 'analytics-service',
     brokers:  [process.env.KAFKA_BROKER   || 'localhost:9092'],
     connectionTimeout: 10000,
-    requestTimeout:    30000,
+    // Raised from 30 s → 60 s to prevent KafkaJSNumberOfRetriesExceeded on idle
+    // long-poll Fetch requests (kafkajs#1059). Must be > maxWaitTimeInMs + headroom.
+    requestTimeout:    60000,
     retry: {
       initialRetryTime: 300,
       retries: 5,

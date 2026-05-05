@@ -6,10 +6,17 @@ const Notification = require('../models/notificationModel');
 const kafka = new Kafka({
   clientId: `${process.env.KAFKA_CLIENT_ID || 'application-service'}-consumer`,
   brokers:  [process.env.KAFKA_BROKER || 'localhost:9092'],
+  // Raised from default 30 s → 60 s to avoid KafkaJSNumberOfRetriesExceeded on
+  // idle Fetch long-polls (kafkajs#1059). Must exceed maxWaitTimeInMs + headroom.
+  requestTimeout: 60000,
 });
 
 const consumer = kafka.consumer({
-  groupId: process.env.KAFKA_GROUP_ID || 'application-consumer-group',
+  groupId:         process.env.KAFKA_GROUP_ID || 'application-consumer-group',
+  sessionTimeout:  30000,
+  heartbeatInterval: 3000,
+  // Cap each idle Fetch to 5 s so it never approaches requestTimeout (60 s).
+  maxWaitTimeInMs: 5000,
 });
 
 // ─── startConsumer ────────────────────────────────────────────────────────────

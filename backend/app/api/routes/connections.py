@@ -119,6 +119,18 @@ def accept_connection(
     if receiver:
         receiver.connections_count += 1
     db.commit()
+
+    publisher.publish(
+        topic='connection.accepted',
+        actor_id=str(payload.receiver_id),
+        entity_type='connection',
+        entity_id=str(connection.connection_id),
+        payload={
+            'request_id': connection.connection_id,
+            'requester_id': connection.requester_id,
+            'receiver_id': connection.receiver_id,
+        },
+    )
     return success_response(
         {
             'request_id': connection.connection_id,
@@ -149,6 +161,18 @@ def reject_connection(
     connection.status = 'rejected'
     connection.responded_at = datetime.now(timezone.utc)
     db.commit()
+
+    publisher.publish(
+        topic='connection.rejected',
+        actor_id=str(payload.receiver_id),
+        entity_type='connection',
+        entity_id=str(connection.connection_id),
+        payload={
+            'request_id': connection.connection_id,
+            'requester_id': connection.requester_id,
+            'receiver_id': connection.receiver_id,
+        },
+    )
     return success_response({'request_id': connection.connection_id, 'status': 'rejected'})
 
 

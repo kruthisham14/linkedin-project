@@ -197,50 +197,13 @@ export const savedJobsStorageKey = (email) => `linkdln:savedJobIds:${email || 'm
 export const incomingInvitesStorageKey = (email) => `linkdln:incomingInvites:${email || 'me'}`;
 export const conversationsStorageKey = (email) => `linkdln:conversations:${email || 'me'}`;
 
-const defaultIncomingInvites = () =>
-  DEMO_SEED_ENABLED
-    ? [{ id: 'inv-seed-1', name: 'Alice Smith', headline: 'Data Scientist at OpenAI', mutual: 12 }]
-    : [];
+// No pre-seeded invitations — invitations come only from real backend requests
+// or from users clicking "Connect" on each other during testing.
+const defaultIncomingInvites = () => [];
 
-const defaultConversationStore = () =>
-  DEMO_SEED_ENABLED
-    ? {
-        threads: [
-          {
-            id: 't1',
-            peerName: 'Elena Vogel',
-            peerId: 'elena',
-            messages: [
-              {
-                id: 'm1',
-                text: 'Hi there! Can we schedule a quick call tomorrow to discuss the new features?',
-                isMine: false,
-                time: '2:14 PM',
-              },
-              {
-                id: 'm2',
-                text: 'Hey! Yes, tomorrow at 10 AM PT works perfectly for me.',
-                isMine: true,
-                time: '2:30 PM',
-              },
-            ],
-          },
-          {
-            id: 't2',
-            peerName: 'James Park',
-            peerId: 'james',
-            messages: [
-              {
-                id: 'm3',
-                text: 'Thanks for connecting — let me know if you want an intro to our hiring manager.',
-                isMine: false,
-                time: 'Mon',
-              },
-            ],
-          },
-        ],
-      }
-    : { threads: [] };
+// No pre-seeded conversations — threads and messages come only from real
+// backend calls (messaging-service) or messages the user actually sends.
+const defaultConversationStore = () => ({ threads: [] });
 
 /** "jane.doe@x.com" → "Jane Doe" for default display when no name was given */
 function displayNameFromEmail(email) {
@@ -640,6 +603,57 @@ export const MockDataProvider = ({ children }) => {
     };
   }, [api, authToken, userRole, userProfile?.member_id, userProfile?.id]);
 
+  /** Hydrate messaging threads from the real messaging-service backend after login. */
+  useEffect(() => {
+    if (!BACKEND_INTEGRATION || !authToken || userRole !== 'MEMBER') return undefined;
+    const mid = userProfile?.member_id ?? userProfile?.id;
+    if (mid == null) return undefined;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.messaging.threadsByUser({ user_id: Number(mid) });
+        if (cancelled) return;
+        const rawThreads = Array.isArray(res?.threads) ? res.threads
+          : Array.isArray(res?.data?.threads) ? res.data.threads : [];
+        if (!rawThreads.length) return;
+
+        const threadsWithMessages = await Promise.all(
+          rawThreads.map(async (t) => {
+            try {
+              const msgRes = await api.messaging.listMessages({ thread_id: t.thread_id, page: 1, page_size: 50 });
+              const msgs = Array.isArray(msgRes?.messages) ? msgRes.messages
+                : Array.isArray(msgRes?.data?.messages) ? msgRes.data.messages : [];
+              return {
+                id: String(t.thread_id),
+                peerName: t.peer_name || t.participants?.filter((p) => String(p) !== String(mid)).join(', ') || 'Unknown',
+                peerId: t.peer_id ?? t.thread_id,
+                thread_id: t.thread_id,
+                messages: msgs.map((m) => ({
+                  id: String(m.message_id || m.id),
+                  text: m.message_text || m.text || '',
+                  isMine: String(m.sender_id) === String(mid),
+                  time: m.created_at ? new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+                })),
+              };
+            } catch {
+              return null;
+            }
+          }),
+        );
+
+        if (cancelled) return;
+        const valid = threadsWithMessages.filter(Boolean);
+        if (valid.length) {
+          setConversationStore({ threads: valid });
+        }
+      } catch {
+        /* keep empty store on error */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [api, authToken, userRole, userProfile?.member_id, userProfile?.id]);
+
   /** Merge DummyJSON + optional VITE_EXTRA_SEED_URL (e.g. Kaggle export hosted as JSON). */
   useEffect(() => {
     if (!DEMO_SEED_ENABLED || import.meta.env.VITE_OPEN_SEED === 'false') return undefined;
@@ -759,28 +773,69 @@ export const MockDataProvider = ({ children }) => {
     };
   }, []);
 
-  const getRecruiterAnalytics = async ({ window = 'month', job_id } = {}) => {
+  const getRecruiterAnalytics = async ({ window = 'month' } = {}) => {
     const empty = demoRecruiterAnalytics;
-    try {
-      const [top, geo, jobsTop, saved] = await Promise.all([
-        api.analytics.jobsTop({ window, metric: 'applications', limit: 10 }),
-        api.analytics.geo({ window, job_id }),
-        api.analytics.jobsTop({ window, metric: 'clicks', limit: 10 }),
-        api.analytics.funnel({ window, job_id }),
-      ]);
+    const windowDays = window === 'week' ? 7 : 30;
+    const rid = userProfile?.recruiter_id ?? userProfile?.member_id;
 
-      const clicksRaw = Array.isArray(jobsTop?.items) ? jobsTop.items : [];
-      const clicksPerJob = clicksRaw.map((x) => ({
-        title: x.title,
+    const PALETTE = ['#0A66C2', '#004182', '#c37d16', '#378fe9', '#b24020', '#057642', '#7f6fff', '#cc0000', '#7a6652', '#6b6b6b'];
+
+    // Look up a job title from local jobs state by id
+    const titleForId = (id) => {
+      const found = jobs.find((j) => String(j.id) === String(id));
+      return found?.title ?? `Job #${id}`;
+    };
+
+    try {
+      const res = await api.analytics.recruiterDashboard({
+        recruiter_id: rid != null ? Number(rid) : undefined,
+        window_days: windowDays,
+      });
+
+      if (!res) return empty;
+
+      const topJobsByApplicationsMonth = (res.top_jobs_by_applications || []).map((x) => ({
+        title: titleForId(x.job_id),
+        count: Number(x.application_count ?? 0),
+      }));
+
+      const cityWiseApplicationsMonth = (res.geo_summary?.distribution || []).map((x, i) => ({
+        name: [x.city, x.state].filter((v) => v && v !== 'Unknown').join(', ') || 'Unknown',
+        value: Number(x.count ?? 0),
+        color: PALETTE[i % PALETTE.length],
+      }));
+
+      const lowTractionJobs = (res.low_traction_jobs || []).map((x) => ({
+        title: titleForId(x.job_id),
+        applicants: Number(x.application_count ?? 0),
+      }));
+
+      const clicksPerJob = (res.clicks_per_job || []).map((x) => ({
+        title: titleForId(x.job_id ?? x.id),
         clicks: Number(x.count ?? x.clicks ?? 0),
       }));
 
+      const savedJobsSeries = (res.saves_per_day || []).map((x) => ({
+        name: x.date ?? x.name ?? x.day ?? '',
+        saves: Number(x.count ?? x.saves ?? 0),
+      }));
+
       return {
-        topJobsByApplicationsMonth: top?.items ?? (DEMO_SEED_ENABLED ? empty.topJobsByApplicationsMonth : []),
-        cityWiseApplicationsMonth: geo?.items ?? (DEMO_SEED_ENABLED ? empty.cityWiseApplicationsMonth : []),
-        lowTractionJobs: top?.low_traction ?? (DEMO_SEED_ENABLED ? empty.lowTractionJobs : []),
-        clicksPerJob: clicksPerJob.length ? clicksPerJob : DEMO_SEED_ENABLED ? empty.clicksPerJob : [],
-        savedJobsSeries: saved?.saved_series ?? (DEMO_SEED_ENABLED ? empty.savedJobsSeries : []),
+        topJobsByApplicationsMonth: topJobsByApplicationsMonth.length
+          ? topJobsByApplicationsMonth
+          : DEMO_SEED_ENABLED ? empty.topJobsByApplicationsMonth : [],
+        cityWiseApplicationsMonth: cityWiseApplicationsMonth.length
+          ? cityWiseApplicationsMonth
+          : DEMO_SEED_ENABLED ? empty.cityWiseApplicationsMonth : [],
+        lowTractionJobs: lowTractionJobs.length
+          ? lowTractionJobs
+          : DEMO_SEED_ENABLED ? empty.lowTractionJobs : [],
+        clicksPerJob: clicksPerJob.length
+          ? clicksPerJob
+          : DEMO_SEED_ENABLED ? empty.clicksPerJob : [],
+        savedJobsSeries: savedJobsSeries.length
+          ? savedJobsSeries
+          : DEMO_SEED_ENABLED ? empty.savedJobsSeries : [],
       };
     } catch {
       return empty;
@@ -791,14 +846,41 @@ export const MockDataProvider = ({ children }) => {
     const empty = demoMemberAnalytics;
     try {
       const mid = Number(member_id != null ? member_id : userProfile?.member_id);
-      if (Number.isNaN(mid)) {
-        return empty;
-      }
+      if (Number.isNaN(mid)) return empty;
+
       const res = await api.analytics.memberDashboard({ member_id: mid, window });
+
+      // profile_views.daily → [{date, count}] — shown as a 30-day line chart
+      const profileViewsLast30Days = (res?.profile_views?.daily || []).map((x, i) => ({
+        name: x.date ? String(x.date).slice(5) : String(i + 1),
+        views: Number(x.count ?? 0),
+      }));
+
+      // application_status → {submitted, reviewing, interview, offer, rejected, other}
+      const STATUS_COLORS = {
+        offer:     '#004182',
+        interview: '#378fe9',
+        reviewing: '#c37d16',
+        submitted: '#0A66C2',
+        rejected:  '#cc0000',
+        other:     '#888',
+      };
+      const appStatus = res?.application_status || {};
+      const applicationStatusBreakdown = Object.entries(STATUS_COLORS)
+        .map(([name, color]) => ({
+          name: name.charAt(0).toUpperCase() + name.slice(1),
+          value: Number(appStatus[name] ?? 0),
+          color,
+        }))
+        .filter((x) => x.value > 0);
+
       return {
-        profileViewsLast30Days: res?.profile_views_series ?? (DEMO_SEED_ENABLED ? empty.profileViewsLast30Days : []),
-        applicationStatusBreakdown:
-          res?.application_status_breakdown ?? (DEMO_SEED_ENABLED ? empty.applicationStatusBreakdown : []),
+        profileViewsLast30Days: profileViewsLast30Days.length
+          ? profileViewsLast30Days
+          : DEMO_SEED_ENABLED ? empty.profileViewsLast30Days : [],
+        applicationStatusBreakdown: applicationStatusBreakdown.length
+          ? applicationStatusBreakdown
+          : DEMO_SEED_ENABLED ? empty.applicationStatusBreakdown : [],
       };
     } catch {
       return empty;
@@ -1281,9 +1363,10 @@ export const MockDataProvider = ({ children }) => {
     [savedJobIds],
   );
 
-  const sendMessage = useCallback((threadId, text) => {
+  const sendMessage = useCallback(async (threadId, text) => {
     const t = (text || '').trim();
     if (!t) return;
+    // Optimistic update first so the UI feels instant
     setConversationStore((prev) => ({
       threads: prev.threads.map((th) =>
         th.id === threadId
@@ -1297,7 +1380,22 @@ export const MockDataProvider = ({ children }) => {
           : th,
       ),
     }));
-  }, []);
+    // Persist to the real messaging-service backend
+    if (BACKEND_INTEGRATION && authToken) {
+      const mid = userProfile?.member_id ?? userProfile?.id;
+      const thread = conversationStore.threads.find((th) => th.id === threadId);
+      const backendThreadId = thread?.thread_id ?? threadId;
+      try {
+        await api.messaging.sendMessage({
+          thread_id: backendThreadId,
+          sender_id: Number(mid),
+          message_text: t,
+        });
+      } catch {
+        /* message already shown optimistically; silent fail is acceptable */
+      }
+    }
+  }, [api, authToken, userProfile, conversationStore]);
 
   const clearMemberStoredProfile = useCallback(() => {
     const email = userProfile?.email;
@@ -1337,6 +1435,26 @@ export const MockDataProvider = ({ children }) => {
           .filter(Boolean);
         const loc = (next.location || '').trim();
         const cityPart = loc.split(',')[0]?.trim() || undefined;
+        const experiencePayload = Array.isArray(next.experience) && next.experience.length
+          ? next.experience.map(e => ({
+              company: e.company || '',
+              title: e.title || '',
+              start_date: e.start_date || null,
+              end_date: e.end_date || null,
+              description: e.description || null,
+            }))
+          : (Array.isArray(next.experience) ? [] : undefined);
+
+        const educationPayload = Array.isArray(next.education) && next.education.length
+          ? next.education.map(e => ({
+              school: e.school || '',
+              degree: e.degree || '',
+              field: e.field || null,
+              start_year: e.start_year !== '' && e.start_year != null ? Number(e.start_year) : null,
+              end_year: e.end_year !== '' && e.end_year != null ? Number(e.end_year) : null,
+            }))
+          : (Array.isArray(next.education) ? [] : undefined);
+
         await api.members.update({
           member_id: Number(userProfile.member_id),
           first_name: next.firstName,
@@ -1347,6 +1465,8 @@ export const MockDataProvider = ({ children }) => {
           phone: (next.phone || '').trim() || undefined,
           location_city: cityPart,
           profile_photo_url: next.profilePhotoUrl?.startsWith('http') ? next.profilePhotoUrl : undefined,
+          experience: experiencePayload,
+          education: educationPayload,
         });
         return { ok: true };
       } catch (e) {

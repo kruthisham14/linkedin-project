@@ -97,3 +97,14 @@ class RecruiterGetRequest(BaseModel):
 class RecruiterLoginRequest(BaseModel):
     email: EmailStr
     password: str
+
+
+class RecruiterUpdateRequest(BaseModel):
+    recruiter_id: int
+    first_name: str | None = None
+    last_name: str | None = None
+    email: EmailStr | None = None
+    phone: str | None = None
+    company_name: str | None = None
+    company_industry: str | None = None
+    company_size: str | None = None

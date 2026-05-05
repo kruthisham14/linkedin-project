@@ -172,7 +172,8 @@ const Jobs = () => {
       }
 
       window.alert('Supported resume formats: PDF or text files (.txt).');
-    } catch {
+    } catch (err) {
+      console.error('[resume upload]', err);
       window.alert('Could not read that resume. Try another file or paste text.');
     } finally {
       setResumeLoading(false);

@@ -1,5 +1,83 @@
 /** Helpers for the recruiter-assistant FastAPI service (`/agent/*`). */
 
+// Statuses that mean the AI workflow has finished (success or failure).
+const TERMINAL_STATUSES = new Set([
+  'awaiting_approval',
+  'completed',
+  'failed',
+  'approved',
+  'rejected',
+]);
+
+/**
+ * Derive the WebSocket URL for a given trace_id from the same env vars that
+ * the REST client uses.  Works with both relative ("/api") and absolute
+ * ("http://host/path") base URLs baked in at build time.
+ *
+ * Chain (Docker): browser → frontend-nginx :80  /api/ws/* → upgrade
+ *                  → api-gateway :8080 /api/ws/* → upgrade
+ *                  → recruiter-assistant :8000 /ws/{trace_id}
+ */
+function resolveAgentWebSocketUrl(traceId) {
+  // The REST base ends in "/agent"; strip that to get the service root.
+  const ra = (import.meta.env.VITE_RECRUITER_ASSISTANT_BASE_URL || '').trim();
+  const httpBase = ra
+    ? ra.replace(/\/agent\/?$/, '')
+    : (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+
+  let wsBase;
+  if (!httpBase || httpBase.startsWith('/')) {
+    // Relative URL baked in Docker (e.g. "/api") — resolve against window.location.
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsBase = `${proto}//${window.location.host}${httpBase}`;
+  } else {
+    wsBase = httpBase.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
+  }
+
+  return `${wsBase}/ws/${encodeURIComponent(traceId)}`;
+}
+
+/**
+ * Opens a WebSocket connection to the recruiter-assistant for real-time AI
+ * step progress.  The server pushes the full trace dict on every step
+ * completion via `push_update(trace_id, results)`.
+ *
+ * @param {string} traceId
+ * @param {{ onMessage?: (data: object) => void,
+ *            onClose?:   (event: CloseEvent)  => void,
+ *            onError?:   (event: Event)        => void }} callbacks
+ * @returns {() => void}  cleanup — call to close the socket gracefully.
+ */
+export function connectAgentWebSocket(traceId, { onMessage, onClose, onError } = {}) {
+  let ws;
+  try {
+    ws = new WebSocket(resolveAgentWebSocketUrl(traceId));
+  } catch (e) {
+    onError?.(e);
+    return () => {};
+  }
+
+  ws.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      onMessage?.(data);
+    } catch {
+      /* ignore malformed frames */
+    }
+  };
+
+  ws.onerror  = (event) => onError?.(event);
+  ws.onclose  = (event) => onClose?.(event);
+
+  return () => {
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      ws.close(1000, 'client_done');
+    }
+  };
+}
+
+export { TERMINAL_STATUSES };
+
 function evalStatusFromTier(tier) {
   if (tier === 'strong') return 'verified';
   if (tier === 'good') return 'needs_review';
